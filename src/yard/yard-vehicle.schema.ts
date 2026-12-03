@@ -109,9 +109,16 @@ YardVehicleSchema.index(
     },
   },
 );
+/** Unique only when linked to an auction vehicle; lead intake has no auctionVehicleId */
 YardVehicleSchema.index(
   { organizationId: 1, auctionVehicleId: 1 },
-  { unique: true, sparse: true },
+  {
+    unique: true,
+    name: 'organizationId_auctionVehicleId_partial_unique',
+    partialFilterExpression: {
+      auctionVehicleId: { $exists: true, $type: 'objectId' },
+    },
+  },
 );
 YardVehicleSchema.index({ organizationId: 1, currentStatus: 1 });
 YardVehicleSchema.index({ organizationId: 1, registrationNumber: 1 });

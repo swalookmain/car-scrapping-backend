@@ -99,6 +99,22 @@ export class YardService implements OnModuleInit {
         `Failed to migrate yard leadId index: ${message}`,
       );
     }
+
+    try {
+      const auctionVehicleChanged =
+        await this.yardVehicleRepository.ensureAuctionVehicleIdPartialUniqueIndex();
+      if (auctionVehicleChanged.length > 0) {
+        this.bootstrapLogger.warn(
+          `Yard auctionVehicleId index migration: ${auctionVehicleChanged.join(', ')}`,
+        );
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unknown yard index migration error';
+      this.bootstrapLogger.error(
+        `Failed to migrate yard auctionVehicleId index: ${message}`,
+      );
+    }
   }
 
   private getOrgId(user: AuthenticatedUser): string {
