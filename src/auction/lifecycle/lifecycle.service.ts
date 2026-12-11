@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { AuthenticatedUser } from 'src/common/interface/authenticated-user.interface';
+import { Role } from 'src/common/enum/role.enum';
 import { sanitizeObject, validateObjectId } from 'src/common/utils/security.util';
 import { LotOutcomeStatus } from 'src/common/enum/lotOutcomeStatus.enum';
 import { LotPaymentStatus } from 'src/common/enum/lotPaymentStatus.enum';
@@ -113,6 +114,10 @@ export class LifecycleService {
     });
   }
 
+  private isAdminUser(user: AuthenticatedUser): boolean {
+    return user.role === Role.ADMIN || user.role === Role.SUPER_ADMIN;
+  }
+
   private mapLotForResponse(
     lot: AuctionLotDocument,
     payments: unknown[] = [],
@@ -124,7 +129,7 @@ export class LifecycleService {
     return {
       ...obj,
       locked,
-      editable: this.lifecycleStateService.isLotOutcomeEditable(lot.outcomeStatus),
+      editable: !locked,
       payments,
       gatePassDocumentUrl,
       journey: journey.steps,
@@ -139,6 +144,7 @@ export class LifecycleService {
     const validatedId = validateObjectId(auctionId, 'Auction ID');
     const auction = await this.getAuctionOrThrow(orgId, validatedId);
     const lots = await this.auctionLotRepository.findByAuction(orgId, validatedId);
+    const isAdmin = this.isAdminUser(user);
 
     const lotsWithDetails = await Promise.all(
       lots.map(async (lot) => {
@@ -151,7 +157,8 @@ export class LifecycleService {
           );
           gatePassDocumentUrl = doc?.url;
         }
-        const locked = !this.lifecycleStateService.isLotOutcomeEditable(lot.outcomeStatus);
+        const locked =
+          !isAdmin && !this.lifecycleStateService.isLotOutcomeEditable(lot.outcomeStatus);
         const paymentRows = payments.map((payment) =>
           typeof payment.toObject === 'function' ? payment.toObject() : payment,
         );
@@ -187,6 +194,7 @@ export class LifecycleService {
 
     const sanitized = sanitizeObject(dto) as UpdateLotOutcomeBatchDto;
     const userId = user.userId;
+    const isAdmin = this.isAdminUser(user);
 
     for (const item of sanitized.lots) {
       const lotId = validateObjectId(item.lotId, 'Lot ID');
@@ -194,7 +202,7 @@ export class LifecycleService {
       if (lot.auctionId.toString() !== validatedId) {
         throw new BadRequestException('Lot does not belong to this auction');
       }
-      if (!this.lifecycleStateService.isLotOutcomeEditable(lot.outcomeStatus)) {
+      if (!isAdmin && !this.lifecycleStateService.isLotOutcomeEditable(lot.outcomeStatus)) {
         throw new BadRequestException(
           `Lot ${lot.lotNumber} outcome is locked and cannot be changed`,
         );
@@ -252,11 +260,19 @@ export class LifecycleService {
           paymentDueDate,
         };
         update.preEmdAmount = preEmd;
+        const existingPaid = lot.payment?.amountPaidTotal ?? 0;
+        const existingPenalty = lot.payment?.penaltyAmount ?? 0;
+        const { paymentStatus, amountLeft } =
+          this.lifecycleStateService.computePaymentStatus(
+            balanceAmount + existingPenalty,
+            existingPaid,
+          );
         update.payment = {
-          paymentStatus: LotPaymentStatus.NOT_PAID,
-          amountPaidTotal: 0,
-          amountLeft: balanceAmount,
-          penaltyAmount: 0,
+          ...(lot.payment || {}),
+          paymentStatus,
+          amountPaidTotal: existingPaid,
+          amountLeft,
+          penaltyAmount: existingPenalty,
         };
 
         const phone = this.resolveRecipientPhone(auction);
